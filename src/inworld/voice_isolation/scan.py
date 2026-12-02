@@ -202,6 +202,10 @@ def selective_scan(
     h = (u.new_zeros(batch, channels, a.shape[-1])
          if state is None else state.float().clone())
     block = max(1, min(BLOCK, BLOCK_BYTES // max(1, h.numel() * 4)))
+    # Autograd keeps every frame's state, so the state is only updated in
+    # place when no gradient flows through it.
+    in_place = not (torch.is_grad_enabled() and
+                    any(t.requires_grad for t in (u, delta, a, b, h)))
     outputs = []
     for start in range(0, frames, block):
         stop = min(start + block, frames)
@@ -211,7 +215,10 @@ def selective_scan(
                                                           None, :]
         readout = c[:, start:stop, None, :]
         for t in range(stop - start):
-            h.mul_(decay[:, t]).add_(driven[:, t])
+            if in_place:
+                h.mul_(decay[:, t]).add_(driven[:, t])
+            else:
+                h = decay[:, t] * h + driven[:, t]
             outputs.append((h * readout[:, t]).sum(-1))
     y = torch.stack(outputs, 1) + u * d
     if z is not None:

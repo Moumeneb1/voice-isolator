@@ -92,6 +92,26 @@ def test_the_scan_leaves_the_state_passed_in_unchanged():
     assert not torch.equal(h, before)
 
 
+def test_gradients_flow_through_the_scan_as_through_the_recurrence(monkeypatch):
+    monkeypatch.setattr(scan, "BLOCK", 5)
+    kw = _inputs(2, 23, 5, 4, seed=4)
+    state = torch.randn(2, 5, 4)
+    leaves = [kw["u"], kw["delta"], kw["a"], kw["b"], kw["c"], kw["d"], state]
+
+    def grads(scan_fn):
+        for t in leaves:
+            t.requires_grad_(True).grad = None
+        y, h = scan_fn(**kw, state=state)
+        (y.sum() + h.sum()).backward()
+        return [t.grad.clone() for t in leaves]
+
+    got = grads(scan.selective_scan)
+    want = grads(scan.selective_scan_reference)
+
+    for g, w in zip(got, want):
+        assert torch.allclose(g, w, atol=1e-4, rtol=1e-4)
+
+
 def _metal_or_skip():
     if not torch.backends.mps.is_available():
         pytest.skip("the Metal scan runs on Apple's GPU")
